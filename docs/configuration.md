@@ -350,6 +350,25 @@ poetry config --local installer.build-config-settings.grpcio \
 
 {{% /note %}}
 
+To review the build config settings of every configured package, run the command without a value. Each line shows the
+effective value as JSON — sorted by package and then setting name — and any value coming from an environment variable
+(`POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_<package-name>`) is annotated so you can tell it apart from file configuration:
+
+```bash
+poetry config installer.build-config-settings
+```
+
+```text
+grpcio.CC = "g++"
+pendulum.CC = "clang"  # from environment (overrides file)
+```
+
+To inspect the effective settings of a single package, append its name:
+
+```bash
+poetry config installer.build-config-settings.grpcio
+```
+
 ### `requests.max-retries`
 
 **Type**: `int`

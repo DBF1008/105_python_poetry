@@ -20,6 +20,7 @@ from poetry.factory import Factory
 from poetry.repositories.legacy_repository import LegacyRepository
 from tests.conftest import Config
 from tests.helpers import flatten_dict
+from tests.helpers import isolated_environment
 
 
 if TYPE_CHECKING:
@@ -903,7 +904,7 @@ def test_command_config_build_config_settings_get(
     tester.execute(setting_group)
     assert tester.io.fetch_error() == ""
     assert tester.io.fetch_output().strip().splitlines() == [
-        'foo.--build-options = "[--one, --two]"',
+        'foo.--build-options = ["--one", "--two"]',
         'foo.CC = "gcc"',
     ]
 
@@ -914,3 +915,117 @@ def test_command_config_build_config_settings_get(
         tester.io.fetch_output().strip()
         == "No build config settings configured for bar."
     )
+
+
+def test_config_installer_build_config_settings_list_is_sorted(
+    tester: CommandTester,
+) -> None:
+    # written out of order; the listing must be deterministic
+    for name, value in (
+        ("zzz", {"CC": "gcc"}),
+        ("mmm", {"CC": "clang"}),
+        ("aaa", {"CC": "cc"}),
+    ):
+        tester.execute(f"installer.build-config-settings.{name} '{json.dumps(value)}'")
+
+    tester.execute("installer.build-config-settings")
+
+    assert tester.io.fetch_error() == ""
+    assert tester.io.fetch_output().strip().splitlines() == [
+        'aaa.CC = "cc"',
+        'mmm.CC = "clang"',
+        'zzz.CC = "gcc"',
+    ]
+
+
+def test_config_installer_build_config_settings_list_marks_environment(
+    tester: CommandTester,
+) -> None:
+    env_value = json.dumps({"CC": "clang"})
+    with isolated_environment(
+        {"POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_FOO": env_value}, clear=True
+    ):
+        tester.execute("installer.build-config-settings")
+
+    assert tester.io.fetch_error() == ""
+    assert tester.io.fetch_output().strip().splitlines() == [
+        'foo.CC = "clang"  # from environment',
+    ]
+
+
+def test_config_installer_build_config_settings_list_marks_environment_override(
+    tester: CommandTester,
+) -> None:
+    file_value = json.dumps({"CC": "gcc"})
+    tester.execute(f"installer.build-config-settings.foo '{file_value}'")
+
+    env_value = json.dumps({"CC": "clang"})
+    with isolated_environment(
+        {"POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_FOO": env_value}, clear=True
+    ):
+        tester.execute("installer.build-config-settings")
+
+    # whole-package replacement: the env value wins and is flagged as overriding
+    assert tester.io.fetch_error() == ""
+    assert tester.io.fetch_output().strip().splitlines() == [
+        'foo.CC = "clang"  # from environment (overrides file)',
+    ]
+
+
+def test_config_installer_build_config_settings_get_returns_effective_value(
+    tester: CommandTester,
+) -> None:
+    file_value = json.dumps({"CC": "gcc"})
+    tester.execute(f"installer.build-config-settings.foo '{file_value}'")
+
+    env_value = json.dumps({"CC": "clang"})
+    with isolated_environment(
+        {"POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_FOO": env_value}, clear=True
+    ):
+        tester.execute("installer.build-config-settings.foo")
+
+    # single-package query returns the effective value (what the executor uses)
+    assert tester.io.fetch_error() == ""
+    assert tester.io.fetch_output().strip() == env_value
+
+
+def test_config_installer_build_config_settings_get_empty_is_not_unset(
+    tester: CommandTester,
+) -> None:
+    tester.execute("installer.build-config-settings.foo '{}'")
+
+    tester.execute("installer.build-config-settings.foo")
+
+    # a package configured with empty settings must not be reported as unset
+    assert tester.io.fetch_error() == ""
+    assert tester.io.fetch_output().strip() == "{}"
+
+
+def test_config_installer_build_config_settings_list_shows_empty_package(
+    tester: CommandTester,
+) -> None:
+    tester.execute("installer.build-config-settings.foo '{}'")
+
+    tester.execute("installer.build-config-settings")
+
+    # an empty package must still appear in the listing, not silently vanish
+    assert tester.io.fetch_error() == ""
+    assert tester.io.fetch_output().strip().splitlines() == ["foo = {}"]
+
+
+def test_config_list_does_not_use_build_config_settings_renderer(
+    tester: CommandTester,
+) -> None:
+    value = {"CC": "gcc", "--build-options": ["--one", "--two"]}
+    tester.execute(f"installer.build-config-settings.foo '{json.dumps(value)}'")
+
+    tester.execute("--list")
+
+    # `poetry config --list` keeps the shared renderer; no annotation leaks in
+    assert tester.io.fetch_error() == ""
+    lines = tester.io.fetch_output().splitlines()
+    assert (
+        'installer.build-config-settings.foo.--build-options = "[--one, --two]"' in lines
+    )
+    assert 'installer.build-config-settings.foo.CC = "gcc"' in lines
+    assert all("# from environment" not in line for line in lines)

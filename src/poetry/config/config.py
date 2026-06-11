@@ -278,6 +278,21 @@ class Config:
 
         return build_config_settings
 
+    def get_environment_build_config_settings(
+        self,
+    ) -> Mapping[NormalizedName, Mapping[str, str | Sequence[str]]]:
+        """
+        Return the per-package build config settings sourced from the
+        environment, mirroring the overlay applied in ``get()``.
+
+        Returns an empty mapping when environment overrides are disabled so
+        that callers can reliably tell environment-sourced values apart from
+        file-sourced ones.
+        """
+        if not self._use_environment:
+            return {}
+        return self._get_environment_build_config_settings()
+
     @property
     def repository_cache_directory(self) -> Path:
         return Path(self.get("cache-dir")).expanduser() / "cache" / "repositories"

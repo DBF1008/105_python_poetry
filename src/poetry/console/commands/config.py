@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from cleo.io.inputs.argument import Argument
     from cleo.io.inputs.option import Option
 
+    from poetry.config.config import Config
     from poetry.config.config_source import ConfigSource
 
 CONFIG_MIGRATIONS = [
@@ -173,15 +174,13 @@ To remove a repository (repo is a short alias for repositories):
                 r"installer\.build-config-settings(\.([^.]+))?", self.argument("key")
             ):
                 if not m.group(1):
-                    if value := config.get("installer.build-config-settings"):
-                        self._list_configuration(value, value)
-                    else:
-                        self.line("No packages configured with build config settings.")
+                    self._list_build_config_settings(config)
                 else:
                     package_name = canonicalize_name(m.group(2))
                     key = f"installer.build-config-settings.{package_name}"
 
-                    if value := config.get(key):
+                    value = config.get(key)
+                    if value is not None:
                         self.line(json.dumps(value))
                     else:
                         self.line(
@@ -419,6 +418,33 @@ To remove a repository (repo is a short alias for repositories):
                 message = f"<c1>{k + key}</c1> = <c2>{json.dumps(value)}</c2>"
 
             self.line(message)
+
+    def _list_build_config_settings(self, config: Config) -> None:
+        final = config.get("installer.build-config-settings")
+        if not final:
+            self.line("No packages configured with build config settings.")
+            return
+
+        env_layer = config.get_environment_build_config_settings()
+        file_layer = config.raw().get("installer", {}).get("build-config-settings", {})
+
+        for package_name in sorted(final):
+            suffix = ""
+            if package_name in env_layer:
+                suffix = "  # from environment"
+                if package_name in file_layer:
+                    suffix += " (overrides file)"
+
+            settings = final[package_name]
+            if not settings:
+                self.line(f"<c1>{package_name}</c1> = <c2>{{}}</c2>{suffix}")
+                continue
+
+            for setting in sorted(settings):
+                value = json.dumps(settings[setting])
+                self.line(
+                    f"<c1>{package_name}.{setting}</c1> = <c2>{value}</c2>{suffix}"
+                )
 
     def _migrate(self) -> None:
         from poetry.config.file_config_source import FileConfigSource

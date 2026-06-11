@@ -1,5 +1,16 @@
 # Change Log
 
+## [Unreleased]
+
+### Changed
+
+- `poetry config installer.build-config-settings` now lists each package's settings as JSON in a deterministic order and annotates values sourced from environment variables ([#XXXX](https://github.com/python-poetry/poetry/pull/XXXX)).
+
+### Fixed
+
+- Fix an issue where `poetry config installer.build-config-settings.<package>` reported a package configured with empty settings as not set ([#XXXX](https://github.com/python-poetry/poetry/pull/XXXX)).
+
+
 ## [2.4.1] - 2026-05-09
 
 ### Changed
