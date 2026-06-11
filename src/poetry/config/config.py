@@ -145,7 +145,9 @@ class PackageFilterPolicy:
 
 logger = logging.getLogger(__name__)
 
-_default_config: Config | None = None
+_global_config_cache: dict[str, Any] | None = None
+_global_config_source: FileConfigSource | None = None
+_global_auth_config_source: FileConfigSource | None = None
 
 
 class Config:
@@ -437,25 +439,41 @@ class Config:
 
     @classmethod
     def create(cls, reload: bool = False) -> Config:
-        global _default_config
+        """Create a Config instance pre-loaded with global configuration.
 
-        if _default_config is None or reload:
-            _default_config = cls()
+        Each call returns a **new, independent** Config instance so that
+        callers may safely ``merge()`` local overrides (project-level
+        ``poetry.toml``, repositories, …) without polluting subsequent
+        calls.  The global configuration (from ``CONFIG_DIR``) is read
+        from disk once and cached internally; pass ``reload=True`` to
+        force a fresh read.
+        """
+        global _global_config_cache
+        global _global_config_source
+        global _global_auth_config_source
 
-            # Load global config
-            config_file = TOMLFile(CONFIG_DIR / "config.toml")
+        config_file = TOMLFile(CONFIG_DIR / "config.toml")
+        auth_config_file = TOMLFile(CONFIG_DIR / "auth.toml")
+
+        if _global_config_cache is None or reload:
+            base = cls()
+
             if config_file.exists():
                 logger.debug("Loading configuration file %s", config_file.path)
-                _default_config.merge(config_file.read())
+                base.merge(config_file.read())
 
-            _default_config.set_config_source(FileConfigSource(config_file))
-
-            # Load global auth config
-            auth_config_file = TOMLFile(CONFIG_DIR / "auth.toml")
             if auth_config_file.exists():
                 logger.debug("Loading configuration file %s", auth_config_file.path)
-                _default_config.merge(auth_config_file.read())
+                base.merge(auth_config_file.read())
 
-            _default_config.set_auth_config_source(FileConfigSource(auth_config_file))
+            # Cache only the merged data dict and the file sources.
+            # Callers receive their own copy, so mutations cannot leak.
+            _global_config_cache = base.raw()
+            _global_config_source = FileConfigSource(config_file)
+            _global_auth_config_source = FileConfigSource(auth_config_file)
 
-        return _default_config
+        new_instance = cls()
+        new_instance.merge(deepcopy(_global_config_cache))
+        new_instance.set_config_source(_global_config_source)  # type: ignore[arg-type]
+        new_instance.set_auth_config_source(_global_auth_config_source)  # type: ignore[arg-type]
+        return new_instance
