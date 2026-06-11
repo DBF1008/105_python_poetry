@@ -229,6 +229,38 @@ def test_application_verify_cache_flag_at_install(
             ["--no-ansi", "run", "-V", "--", "python", "-V"],
             ["--version", "--no-ansi", "run", "--", "python", "-V"],
         ),
+        # Regression: project value equals the command name "run",
+        # subcommand arguments must not be consumed by poetry's option parser.
+        (
+            ["-P", "run", "run", "echo"],
+            ["--project", "run", "run", "--", "echo"],
+        ),
+        (
+            ["-C", "run", "run", "echo"],
+            ["--directory", "run", "run", "--", "echo"],
+        ),
+        (
+            ["-Prun", "run", "echo"],
+            ["--project", "run", "run", "--", "echo"],
+        ),
+        # Regression: directory option after "run" with subcommand options
+        # that look like poetry globals must stay with the subcommand.
+        (
+            ["run", "-C", "/path", "echo", "--help"],
+            ["--directory", "/path", "run", "--", "echo", "--help"],
+        ),
+        (
+            ["run", "-v", "-C", "/path", "echo", "--help"],
+            [
+                "--verbose",
+                "--directory",
+                "/path",
+                "run",
+                "--",
+                "echo",
+                "--help",
+            ],
+        ),
     ],
 )
 def test_application_input_configuration_and_sorting(

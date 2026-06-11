@@ -413,11 +413,68 @@ class Application(BaseApplication):
 
         io.set_input(sorted_input)
 
+    def _is_option_token(self, token: str) -> bool:
+        """Check if a token looks like an option (starts with dash).
+
+        A bare ``-`` is treated as a positional argument (stdin convention),
+        not an option.
+        """
+        return token.startswith("-") and token != "-"
+
+    def _option_consumes_next_token(self, token: str) -> bool:
+        """Return True if *token* is an option that takes its value from the
+        next token.
+
+        Combined short options like ``-vP/path`` or long options with
+        embedded values like ``--project=/path`` already carry their value
+        inline and do **not** consume the following token.
+        """
+        if not self._is_option_token(token):
+            return False
+        if token.startswith("--"):
+            # --opt=val carries its value inline
+            if "=" in token:
+                return False
+            # Check if the long option accepts a value
+            name = token[2:]
+            if self.definition.has_option(name):
+                option = self.definition.option(name)
+                return option.accepts_value()
+            return False
+        # Short option: -P consumes the next token, -v does not,
+        # -vP/path already embeds the value inline
+        if len(token) > 2:
+            return False
+        name = token[1:]
+        if self.definition.has_shortcut(name):
+            option = self.definition.option_for_shortcut(name)
+            return option.accepts_value()
+        return False
+
     def _configure_run_command(self, io: IO) -> None:
         """
         Configures the input for the "run" command to properly handle cases where the user
         executes commands such as "poetry run -- <subcommand>". This involves reorganizing
         input tokens to ensure correct parsing and execution of the run command.
+
+        The method works in three stages:
+
+        1. Bind the input against the application definition so that
+           ``first_argument`` can correctly skip known options and their
+           values (e.g. ``poetry -C run run echo`` → the first ``run`` is a
+           directory value, the second is the command).
+        2. Scan forward from the command position, skipping option tokens
+           and their values, to locate the **subcommand** – the first
+           non-option token after ``run``.
+        3. Rebuild the token stream with ``--`` inserted between the
+           ``run`` command and the subcommand so that everything after
+           ``--`` is safely treated as positional arguments by downstream
+           parsers (cleo and argparse).
+
+        This guarantees that global options placed after ``run`` (e.g.
+        ``poetry run -C /path echo``) are hoisted before the command,
+        while subcommand arguments (e.g. ``echo --help``) are never
+        consumed by poetry's own option parser.
         """
         with suppress(CleoError):
             io.input.bind(self.definition)
@@ -433,51 +490,32 @@ class Application(BaseApplication):
                 # in this case there is not much we need to do, we can skip the rest
                 return
 
-            # find the correct command index, in some cases this might not be first occurrence
-            # eg: poetry -C run run echo
-            command_index = tokens.index(command_name)
-
-            while command_index < (len(tokens) - 1):
-                try:
-                    # try parsing the tokens so far
-                    _ = ArgvInput(
-                        [self._name or "", *tokens[: command_index + 1]],
-                        definition=self.definition,
-                    )
+            # Find the correct command index by scanning from the start,
+            # skipping known options and their values.  This is necessary
+            # because the option value might equal the command name
+            # (e.g. poetry -C run run echo → the first "run" is a
+            # directory value, the second is the actual command).
+            command_index = 0
+            while command_index < len(tokens):
+                if not self._is_option_token(tokens[command_index]):
                     break
-                except CleoError:
-                    # parsing failed, try finding the next "run" token
-                    try:
-                        command_index += (
-                            tokens[command_index + 1 :].index(command_name) + 1
-                        )
-                    except ValueError:
-                        command_index = len(tokens)
-            else:
-                # looks like we reached the end of the road, let cleo deal with it
-                return
+                if self._option_consumes_next_token(tokens[command_index]):
+                    command_index += 1  # skip the value token too
+                command_index += 1
 
-            # fetch tokens after the "run" command
-            tokens_without_command = tokens[command_index + 1 :]
-
-            # we create a new input for parsing the subcommand pretending
-            # it is poetry command
-            without_command = ArgvInput(
-                [self._name or "", *tokens_without_command], None
-            )
-
-            with suppress(CleoError):
-                # we want to bind the definition here so that cleo knows what should be
-                # parsed, and how
-                without_command.bind(self.definition)
-
-            # the first argument here is the subcommand
-            subcommand = without_command.first_argument
-            subcommand_index = (
-                (tokens_without_command.index(subcommand) if subcommand else 0)
-                + command_index
-                + 1
-            )
+            # Scan forward from the command to find the subcommand: the
+            # first non-option token after "run".  Option tokens (and their
+            # values) between "run" and the subcommand are poetry-level
+            # options that were placed after the command; they will be
+            # hoisted before "run" in the reconstructed input.
+            i = command_index + 1
+            while i < len(tokens):
+                if not self._is_option_token(tokens[i]):
+                    break
+                if self._option_consumes_next_token(tokens[i]):
+                    i += 1  # skip the value token too
+                i += 1
+            subcommand_index = i
 
             # recreate the original input reordering in the following order
             #   - all tokens before "run" command

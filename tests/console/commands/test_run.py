@@ -77,6 +77,15 @@ def test_run_passes_args_after_run_before_command(
         "-v run --project=run",
         "-v --directory=run run",
         "run -v --directory=run",
+        # Regression: project value equals the command name,
+        # with explicit subcommand arguments that must not be consumed
+        # by poetry's own option parser.
+        "-v -P run run",
+        "-v run -P run",
+        "-v -C run run",
+        "-v run -C run",
+        "-v --project run run",
+        "-v --directory run run",
     ],
 )
 def test_run_passes_args_after_run_before_command_name_conflict(
@@ -131,6 +140,40 @@ def test_run_keeps_options_passed_before_command(
         app_tester.application.long_version + "\n"
     )
     assert env.executed == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        # directory option + subcommand whose own options look like
+        # poetry global options (must NOT be consumed by poetry)
+        "run -C . python -V",
+        "run -C. python -V",
+        "run --directory . python -V",
+        "run --directory=. python -V",
+        "-C . run python -V",
+        "-C. run python -V",
+        "--directory . run python -V",
+        # project option + subcommand with its own options
+        "run -P . python -V",
+        "run -P. python -V",
+        "-P . run python -V",
+        "-P. run python -V",
+        # combined short options with directory and subcommand
+        "run -vC. python -V",
+        "-vC. run python -V",
+    ],
+)
+def test_run_passes_subcommand_options_with_directory(
+    args: str,
+    app_tester: ApplicationTester,
+    env: MockEnv,
+) -> None:
+    """Regression: subcommand options that match poetry global option names
+    must not be consumed by poetry's own option parser when mixed with
+    directory/project options."""
+    app_tester.execute(args, decorated=True)
+    assert env.executed == [["python", "-V"]]
 
 
 def test_run_has_helpful_error_when_command_not_found(
