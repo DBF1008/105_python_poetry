@@ -4,6 +4,7 @@ import json
 import os
 import re
 
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -198,3 +199,111 @@ def test_config_get_from_environment_variable_build_config_settings(
             assert configured_value is None
         else:
             assert not DeepDiff(configured_value, json.loads(value))
+
+
+def test_build_config_settings_env_override_does_not_leak_after_clear(
+    config: Config,
+) -> None:
+    """An env override for installer.build-config-settings must be a per-read
+    overlay: it is never written back into ``self._config``, so once the
+    environment variable is gone the package-level setting is gone too.
+
+    Guards against re-introducing an in-place ``self._config[...].update(env)``
+    which would make stale build args bleed into the next read/install.
+    """
+    before = config.get("installer.build-config-settings")
+    # snapshot (deepcopy) so a leak that mutates self._config can't sneak past
+    # an identity comparison against the very dict we are watching.
+    raw_before = deepcopy(config.raw()["installer"]["build-config-settings"])
+
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_FOO": (
+                '{"--build-option": "--verbose"}'
+            )
+        },
+        clear=False,
+    ):
+        with_env = config.get("installer.build-config-settings")
+        assert with_env.get("foo") == {"--build-option": "--verbose"}
+        # the override must not have been persisted into the backing config
+        assert config.raw()["installer"]["build-config-settings"] == raw_before
+
+    after = config.get("installer.build-config-settings")
+    assert after == before
+    assert "foo" not in after
+    assert config.raw()["installer"]["build-config-settings"] == raw_before
+
+
+def test_build_config_settings_env_merges_with_file_config(
+    config: Config,
+) -> None:
+    """File-configured and env-provided settings merge for a read; clearing the
+    environment leaves the file config intact and drops only the env package."""
+    config.merge(
+        {
+            "installer": {
+                "build-config-settings": {"file-pkg": {"--global-option": "--quiet"}}
+            }
+        }
+    )
+    file_only = {"file-pkg": {"--global-option": "--quiet"}}
+    assert config.get("installer.build-config-settings") == file_only
+
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_ENV_PKG": (
+                '{"--build-option": "--verbose"}'
+            )
+        },
+        clear=False,
+    ):
+        assert config.get("installer.build-config-settings") == {
+            "file-pkg": {"--global-option": "--quiet"},
+            "env-pkg": {"--build-option": "--verbose"},
+        }
+
+    # env-pkg disappears with the variable; file-pkg survives untouched.
+    assert config.get("installer.build-config-settings") == file_only
+
+
+def test_build_config_settings_distinct_packages_do_not_pollute_each_other(
+    config: Config,
+) -> None:
+    """Reading settings for one package then another in the same process (same
+    Config instance) must not let the first package's env override bleed into the
+    second read."""
+    with isolated_environment(
+        {"POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_PKG_A": '{"a": "1"}'},
+        clear=False,
+    ):
+        assert config.get("installer.build-config-settings") == {"pkg-a": {"a": "1"}}
+
+    with isolated_environment(
+        {"POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_PKG_B": '{"b": "2"}'},
+        clear=False,
+    ):
+        got = config.get("installer.build-config-settings")
+        assert got == {"pkg-b": {"b": "2"}}
+        assert "pkg-a" not in got
+
+
+def test_build_config_settings_returned_value_is_isolated_from_config(
+    config: Config,
+) -> None:
+    """The dict returned by ``get`` must not share mutable references with
+    ``self._config`` / ``Config.default_config``: mutating it must not write
+    back into the configuration."""
+    config.merge(
+        {"installer": {"build-config-settings": {"pkg": {"--opt": "v"}}}}
+    )
+
+    returned = config.get("installer.build-config-settings")
+    returned["pkg"]["--opt"] = "MUTATED"
+    returned["injected"] = {"x": "y"}
+
+    fresh = config.get("installer.build-config-settings")
+    assert fresh == {"pkg": {"--opt": "v"}}
+    assert "injected" not in fresh
+    # the shared class-level default must never accumulate package settings
+    assert Config.default_config["installer"]["build-config-settings"] == {}
