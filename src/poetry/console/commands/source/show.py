@@ -6,6 +6,7 @@ from typing import ClassVar
 from cleo.helpers import argument
 
 from poetry.console.commands.command import Command
+from poetry.console.diagnostic import DiagnosticWriter
 
 
 if TYPE_CHECKING:
@@ -43,14 +44,14 @@ class SourceShowCommand(Command):
         lower_names = [name.lower() for name in names]
 
         if not sources:
-            self.line("No sources configured for this project.\n")
+            self.line("No sources configured for this project.")
+            self.line("")
             self.notify_implicit_pypi()
             return 0
 
         if names and not any(s.name.lower() in lower_names for s in sources):
-            self.line_error(
-                f"No source found with name(s): {', '.join(names)}",
-                style="error",
+            DiagnosticWriter(self.io).error(
+                f"No source found with name(s): {', '.join(names)}"
             )
             return 1
 

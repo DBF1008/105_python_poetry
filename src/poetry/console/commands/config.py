@@ -434,7 +434,7 @@ To remove a repository (repo is a short alias for repositories):
 
         config_source = FileConfigSource(config_file)
 
-        self.io.write_line("Checking for required migrations ...")
+        self.line("Checking for required migrations ...")
 
         required_migrations = [
             migration
@@ -443,7 +443,7 @@ To remove a repository (repo is a short alias for repositories):
         ]
 
         if not required_migrations:
-            self.io.write_line("Already up to date.")
+            self.line("Already up to date.")
             return
 
         if not self.io.is_interactive() or self.confirm(
@@ -452,4 +452,4 @@ To remove a repository (repo is a short alias for repositories):
             for migration in required_migrations:
                 migration.apply(config_source)
 
-            self.io.write_line("Config migration successfully done.")
+            self.line("Config migration successfully done.")

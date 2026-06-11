@@ -11,6 +11,7 @@ from poetry.core.version.exceptions import InvalidVersionError
 from poetry.console.commands.command import Command
 from poetry.console.commands.python import get_request_title
 from poetry.console.commands.python.remove import PythonRemoveCommand
+from poetry.console.diagnostic import DiagnosticWriter
 from poetry.console.exceptions import PoetryRuntimeError
 from poetry.utils.env.python.installer import PythonDownloadNotFoundError
 from poetry.utils.env.python.installer import PythonInstallationError
@@ -61,38 +62,36 @@ class PythonInstallCommand(Command):
             free_threaded = True
             request = request[:-1]
 
+        diag = DiagnosticWriter(self.io)
+
         try:
             version = Version.parse(request)
         except (ValueError, InvalidVersionError):
-            self.io.write_error_line(
-                f"<error>Invalid Python version requested <b>{request}</></error>"
-            )
+            diag.error(f"Invalid Python version requested <c1>{request}</>")
             return 1
 
         if free_threaded and version < Version.parse("3.13.0"):
-            self.io.write_error_line("")
-            self.io.write_error_line(
-                "Free threading is not supported for Python versions prior to <c1>3.13.0</>.\n\n"
-                "See https://docs.python.org/3/howto/free-threading-python.html for more information."
+            diag.error(
+                "Free threading is not supported for Python versions prior to"
+                " <c1>3.13.0</>.\n\n"
+                "See https://docs.python.org/3/howto/free-threading-python.html"
+                " for more information."
             )
-            self.io.write_error_line("")
             return 1
 
         installer = PythonInstaller(request, impl, free_threaded)
 
         try:
             if installer.exists() and not reinstall:
-                self.io.write_error_line(
+                diag.error(
                     "Python version already installed at "
-                    f"<b>{PoetryPythonPathProvider.installation_dir(version, impl, free_threaded)}</>.\n"
-                )
-                self.io.write_error_line(
+                    f"<b>{PoetryPythonPathProvider.installation_dir(version, impl, free_threaded)}</>.\n\n"
                     f"Use <c1>--reinstall</> to install anyway, "
                     f"or use <c1>poetry python remove {version}</> first."
                 )
                 return 1
         except PythonDownloadNotFoundError:
-            self.io.write_error_line(
+            diag.error(
                 "No suitable standalone build found for the requested Python version."
             )
             return 1
@@ -104,9 +103,7 @@ class PythonInstallCommand(Command):
             installer.install()
         except PythonInstallationError as e:
             self.io.write("<fg=red>Failed</>\n")
-            self.io.write_error_line("")
-            self.io.write_error_line(str(e))
-            self.io.write_error_line("")
+            diag.error(str(e))
             return 1
 
         self.io.write("<fg=green>Done</>\n")

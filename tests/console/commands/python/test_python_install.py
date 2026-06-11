@@ -35,7 +35,7 @@ def test_install_invalid_version(tester: CommandTester) -> None:
     tester.execute("foo")
 
     assert tester.status_code == 1
-    assert tester.io.fetch_error() == "Invalid Python version requested foo\n"
+    assert tester.io.fetch_error().strip() == "Invalid Python version requested foo"
 
 
 def test_install_free_threaded_not_supported(tester: CommandTester) -> None:
