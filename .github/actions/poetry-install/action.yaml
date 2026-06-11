@@ -45,8 +45,36 @@ runs:
       env:
         ARGS: ${{ inputs.args }}
 
+    # Cache + install summary printed on every run, so local reproduction and
+    # routine debugging can see the resolved cache paths and whether the
+    # restore was a hit.
+    - name: Install summary
+      shell: bash
+      run: |
+        echo "::group::Poetry install summary"
+        cache_dir="$(poetry config cache-dir)"
+        echo "cache-dir=$cache_dir"
+        echo "cache-hit=${CACHE_HIT:-n/a}"
+        echo "artifacts=$cache_dir/artifacts"
+        echo "cache=$cache_dir/cache"
+        echo "::endgroup::"
+      env:
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+
     - run: poetry env info
       shell: bash
 
     - run: poetry show
       shell: bash
+
+    # On failure, dump config + env + cache directory listing so the failure
+    # can be reproduced locally.
+    - name: Diagnostics (on failure)
+      if: failure()
+      shell: bash
+      run: |
+        echo "::group::poetry-install diagnostics"
+        poetry config --list || true
+        poetry env info || true
+        ls -la "$(poetry config cache-dir)" || true
+        echo "::endgroup::"

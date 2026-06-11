@@ -32,6 +32,36 @@ runs:
         allow-prereleases: true
         update-environment: false
 
+    # Sandbox all Poetry/pipx state under RUNNER_TEMP so it is fully
+    # controllable, isolated per job, and never leaks into the workspace
+    # (which would otherwise break the `git diff --exit-code` checks in the
+    # test jobs). Falls back to TMPDIR/tmp so the action also works for local
+    # reproduction outside GitHub runners.
+    #
+    # Written to $GITHUB_ENV / $GITHUB_PATH so every later step in the job
+    # inherits the same sandbox, including `pipx install` below. Setting
+    # POETRY_VIRTUALENVS_USE_POETRY_PYTHON here replaces the previous global
+    # `poetry config` write, so no global Poetry config file is touched.
+    - name: Configure sandboxed Poetry & pipx directories
+      shell: bash
+      run: |
+        sandbox="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/poetry-sandbox"
+        mkdir -p \
+          "$sandbox/config" \
+          "$sandbox/cache" \
+          "$sandbox/data" \
+          "$sandbox/pipx/home" \
+          "$sandbox/pipx/bin"
+        {
+          echo "POETRY_CONFIG_DIR=$sandbox/config"
+          echo "POETRY_CACHE_DIR=$sandbox/cache"
+          echo "POETRY_HOME=$sandbox/data"
+          echo "POETRY_VIRTUALENVS_USE_POETRY_PYTHON=true"
+          echo "PIPX_HOME=$sandbox/pipx/home"
+          echo "PIPX_BIN_DIR=$sandbox/pipx/bin"
+        } >> "$GITHUB_ENV"
+        echo "$sandbox/pipx/bin" >> "$GITHUB_PATH"
+
     - run: pipx install ${PYTHON_PATH:+--python "$PYTHON_PATH"} "${POETRY_SPEC}"
       shell: bash
       env:
@@ -44,7 +74,33 @@ runs:
       if: runner.os == 'Windows'
       shell: pwsh
 
-    # Use Poetry Python for virtual environments
-    # (Otherwise, the system Python will be used per default instead of the Python version we just installed)
-    - run: poetry config virtualenvs.use-poetry-python true
+    # Informational summary printed on every run, so local reproduction and
+    # routine debugging can see exactly which sandbox paths and tool versions
+    # were used. Non-fatal (|| true) — it never gates the job.
+    - name: Bootstrap summary
       shell: bash
+      run: |
+        echo "::group::Poetry sandbox summary"
+        poetry --version || true
+        pipx --version || true
+        echo "POETRY_CONFIG_DIR=$POETRY_CONFIG_DIR"
+        echo "POETRY_CACHE_DIR=$POETRY_CACHE_DIR"
+        echo "POETRY_HOME=$POETRY_HOME"
+        echo "PIPX_HOME=$PIPX_HOME"
+        echo "PIPX_BIN_DIR=$PIPX_BIN_DIR"
+        echo "::endgroup::"
+
+    # On failure, dump full version + path + config diagnostics to make CI
+    # failures reproducible locally.
+    - name: Diagnostics (on failure)
+      if: failure()
+      shell: bash
+      run: |
+        echo "::group::Poetry/pipx diagnostics"
+        poetry --version || true
+        pipx --version || true
+        pipx list || true
+        poetry config --list || true
+        poetry env info || true
+        env | grep -E '^(POETRY_|PIPX_)' || true
+        echo "::endgroup::"
