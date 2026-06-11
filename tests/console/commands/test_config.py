@@ -20,6 +20,7 @@ from poetry.factory import Factory
 from poetry.repositories.legacy_repository import LegacyRepository
 from tests.conftest import Config
 from tests.helpers import flatten_dict
+from tests.helpers import isolated_environment
 
 
 if TYPE_CHECKING:
@@ -898,13 +899,16 @@ def test_command_config_build_config_settings_get(
 
     tester.execute(setting)
     assert tester.io.fetch_error() == ""
-    assert tester.io.fetch_output().strip() == json.dumps(value)
+    assert (
+        tester.io.fetch_output().strip()
+        == f"{json.dumps(value)}  # source: file"
+    )
 
     tester.execute(setting_group)
     assert tester.io.fetch_error() == ""
     assert tester.io.fetch_output().strip().splitlines() == [
-        'foo.--build-options = "[--one, --two]"',
-        'foo.CC = "gcc"',
+        'foo.--build-options = "[--one, --two]"  # source: file',
+        'foo.CC = "gcc"  # source: file',
     ]
 
     # test getting un-configured value
@@ -914,3 +918,113 @@ def test_command_config_build_config_settings_get(
         tester.io.fetch_output().strip()
         == "No build config settings configured for bar."
     )
+
+
+def test_list_build_config_settings_source_file(
+    tester: CommandTester, config: Config
+) -> None:
+    value = {"CC": "gcc"}
+    tester.execute(f"installer.build-config-settings.demo '{json.dumps(value)}'")
+    tester.execute("--list")
+    output = tester.io.fetch_output()
+
+    assert 'installer.build-config-settings.demo.CC = "gcc"  # source: file' in output
+
+
+def test_list_build_config_settings_source_env(
+    tester: CommandTester, config: Config
+) -> None:
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_DEMO": json.dumps({"CC": "gcc"}),
+        },
+        clear=True,
+    ):
+        tester.execute("--list")
+        output = tester.io.fetch_output()
+
+    assert 'installer.build-config-settings.demo.CC = "gcc"  # source: env' in output
+
+
+def test_list_build_config_settings_source_mixed(
+    tester: CommandTester, config: Config
+) -> None:
+    tester.execute(
+        f"installer.build-config-settings.alpha '{json.dumps({'CC': 'clang'})}'"
+    )
+
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_BETA": json.dumps({"CC": "gcc"}),
+        },
+        clear=True,
+    ):
+        tester.execute("--list")
+        output = tester.io.fetch_output()
+
+    assert (
+        'installer.build-config-settings.alpha.CC = "clang"  # source: file' in output
+    )
+    assert 'installer.build-config-settings.beta.CC = "gcc"  # source: env' in output
+
+
+def test_single_package_query_shows_source(
+    tester: CommandTester, config: Config
+) -> None:
+    value = {"CC": "gcc", "--build-option": ["--one"]}
+    tester.execute(f"installer.build-config-settings.demo '{json.dumps(value)}'")
+
+    tester.execute("installer.build-config-settings.demo")
+    output = tester.io.fetch_output().strip()
+
+    assert json.dumps(value) in output
+    assert "# source: file" in output
+
+
+def test_single_package_query_env_source(
+    tester: CommandTester, config: Config
+) -> None:
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_DEMO": json.dumps({"CC": "gcc"}),
+        },
+        clear=True,
+    ):
+        tester.execute("installer.build-config-settings.demo")
+        output = tester.io.fetch_output().strip()
+
+    assert '"CC": "gcc"' in output
+    assert "# source: env" in output
+
+
+def test_top_level_build_config_query_shows_sources(
+    tester: CommandTester, config: Config
+) -> None:
+    tester.execute(
+        f"installer.build-config-settings.alpha '{json.dumps({'CC': 'clang'})}'"
+    )
+
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_BETA": json.dumps({"CC": "gcc"}),
+        },
+        clear=True,
+    ):
+        tester.execute("installer.build-config-settings")
+        output = tester.io.fetch_output()
+
+    lines = output.strip().splitlines()
+    assert 'alpha.CC = "clang"  # source: file' in lines
+    assert 'beta.CC = "gcc"  # source: env' in lines
+
+
+def test_non_build_config_settings_no_source_annotation(
+    tester: CommandTester, config_cache_dir: Path, config_data_dir: Path
+) -> None:
+    """Regression: non-build-config-settings lines must not gain source annotations."""
+    tester.execute("--list")
+    output = tester.io.fetch_output()
+
+    for line in output.strip().splitlines():
+        if not line.startswith("installer.build-config-settings."):
+            assert "# source:" not in line

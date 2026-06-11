@@ -149,7 +149,24 @@ To remove a repository (repo is a short alias for repositories):
             config_file.path.touch(mode=0o0600)
 
         if self.option("list"):
-            self._list_configuration(config.all(), config.raw())
+            bcs_with_sources = config.get_build_config_settings_with_sources()
+            bcs_sources = {
+                str(pkg): source for pkg, _, source in bcs_with_sources
+            }
+            all_config = config.all()
+            # config.all() walks self._config which only has file-based
+            # build-config-settings packages; env-only packages must be
+            # merged in so they appear in the listing.
+            if bcs_with_sources:
+                bcs_dict = all_config.setdefault("installer", {}).setdefault(
+                    "build-config-settings", {}
+                )
+                for pkg, settings, _ in bcs_with_sources:
+                    if str(pkg) not in bcs_dict:
+                        bcs_dict[str(pkg)] = dict(settings)
+            self._list_configuration(
+                all_config, config.raw(), bcs_sources=bcs_sources
+            )
 
             return 0
 
@@ -172,17 +189,43 @@ To remove a repository (repo is a short alias for repositories):
             if m := re.match(
                 r"installer\.build-config-settings(\.([^.]+))?", self.argument("key")
             ):
+                bcs_with_sources = config.get_build_config_settings_with_sources()
+
                 if not m.group(1):
-                    if value := config.get("installer.build-config-settings"):
-                        self._list_configuration(value, value)
+                    if bcs_with_sources:
+                        value = {
+                            str(pkg): dict(settings)
+                            for pkg, settings, _ in bcs_with_sources
+                        }
+                        bcs_sources = {
+                            str(pkg): source
+                            for pkg, _, source in bcs_with_sources
+                        }
+                        self._list_configuration(
+                            value,
+                            value,
+                            bcs_sources=bcs_sources,
+                            bcs_key_prefix="installer.build-config-settings.",
+                        )
                     else:
                         self.line("No packages configured with build config settings.")
                 else:
                     package_name = canonicalize_name(m.group(2))
                     key = f"installer.build-config-settings.{package_name}"
 
+                    source = next(
+                        (
+                            src
+                            for pkg, _, src in bcs_with_sources
+                            if pkg == package_name
+                        ),
+                        None,
+                    )
                     if value := config.get(key):
-                        self.line(json.dumps(value))
+                        source_annotation = (
+                            f"  # source: {source}" if source else ""
+                        )
+                        self.line(f"{json.dumps(value)}{source_annotation}")
                     else:
                         self.line(
                             f"No build config settings configured for <c1>{package_name}</>."
@@ -387,7 +430,12 @@ To remove a repository (repo is a short alias for repositories):
         return 0
 
     def _list_configuration(
-        self, config: dict[str, Any], raw: dict[str, Any], k: str = ""
+        self,
+        config: dict[str, Any],
+        raw: dict[str, Any],
+        k: str = "",
+        bcs_sources: dict[str, str] | None = None,
+        bcs_key_prefix: str = "",
     ) -> None:
         orig_k = k
         for key, value in sorted(config.items()):
@@ -398,8 +446,14 @@ To remove a repository (repo is a short alias for repositories):
 
             if isinstance(value, dict):
                 k += f"{key}."
-                raw_val = cast("dict[str, Any]", raw_val)
-                self._list_configuration(value, raw_val, k=k)
+                raw_sub = cast("dict[str, Any]", raw_val) if raw_val is not None else {}
+                self._list_configuration(
+                    value,
+                    raw_sub,
+                    k=k,
+                    bcs_sources=bcs_sources,
+                    bcs_key_prefix=bcs_key_prefix,
+                )
                 k = orig_k
 
                 continue
@@ -417,6 +471,14 @@ To remove a repository (repo is a short alias for repositories):
                 )
             else:
                 message = f"<c1>{k + key}</c1> = <c2>{json.dumps(value)}</c2>"
+
+            if bcs_sources:
+                full_k = bcs_key_prefix + k
+                if full_k.startswith("installer.build-config-settings."):
+                    remainder = full_k[len("installer.build-config-settings.") :]
+                    pkg_name = remainder.rstrip(".")
+                    if pkg_name in bcs_sources:
+                        message += f"  # source: {bcs_sources[pkg_name]}"
 
             self.line(message)
 

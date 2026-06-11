@@ -138,6 +138,14 @@ class Config(BaseConfig):
 
         return super().all()
 
+    def get_build_config_settings_with_sources(
+        self,
+    ) -> list[tuple[Any, Any, str]]:
+        self.merge(self._config_source.config)
+        self.merge(self._auth_config_source.config)
+
+        return super().get_build_config_settings_with_sources()
+
 
 class DummyBackend(KeyringBackend):
     def __init__(self) -> None:

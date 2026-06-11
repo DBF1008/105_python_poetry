@@ -375,6 +375,45 @@ class Config:
 
         return self.process(value)
 
+    def get_build_config_settings_with_sources(
+        self,
+    ) -> list[tuple[NormalizedName, Mapping[str, str | Sequence[str]], str]]:
+        """Return per-package build config settings with source annotations.
+
+        Each entry is a tuple of (package_name, settings_dict, source) where
+        source is ``"env"`` when the package's settings were provided entirely
+        via environment variable(s), or ``"file"`` when they come from the
+        merged config file chain (defaults + global/local TOML overlays).
+
+        When the same package exists in both env and file sources, the env
+        value wins (it replaces the file value at the package level) and the
+        source is reported as ``"env"``.
+
+        The returned list is sorted by canonicalized package name.
+        """
+        file_settings: dict[str, Any] = (
+            self._config.get("installer", {}).get("build-config-settings", {})
+        )
+
+        env_settings: Mapping[NormalizedName, Mapping[str, str | Sequence[str]]] = {}
+        if self._use_environment:
+            env_settings = self._get_environment_build_config_settings()
+
+        all_packages: set[NormalizedName] = {
+            canonicalize_name(k) for k in file_settings
+        } | set(env_settings.keys())
+
+        result: list[
+            tuple[NormalizedName, Mapping[str, str | Sequence[str]], str]
+        ] = []
+        for pkg in sorted(all_packages):
+            if pkg in env_settings:
+                result.append((pkg, env_settings[pkg], "env"))
+            elif pkg in file_settings:
+                result.append((pkg, file_settings[pkg], "file"))
+
+        return result
+
     def process(self, value: Any) -> Any:
         if not isinstance(value, str):
             return value

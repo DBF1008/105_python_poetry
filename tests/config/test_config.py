@@ -198,3 +198,106 @@ def test_config_get_from_environment_variable_build_config_settings(
             assert configured_value is None
         else:
             assert not DeepDiff(configured_value, json.loads(value))
+
+
+def test_build_config_settings_with_sources_empty(config: Config) -> None:
+    result = config.get_build_config_settings_with_sources()
+    assert result == []
+
+
+def test_build_config_settings_with_sources_file_only(config: Config) -> None:
+    config.config_source.add_property(
+        "installer.build-config-settings.demo",
+        {"CC": "gcc"},
+    )
+
+    result = config.get_build_config_settings_with_sources()
+
+    assert len(result) == 1
+    pkg_name, settings, source = result[0]
+    assert str(pkg_name) == "demo"
+    assert settings == {"CC": "gcc"}
+    assert source == "file"
+
+
+def test_build_config_settings_with_sources_env_only(config: Config) -> None:
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_DEMO": json.dumps({"CC": "gcc"}),
+        },
+        clear=True,
+    ):
+        result = config.get_build_config_settings_with_sources()
+
+    assert len(result) == 1
+    pkg_name, settings, source = result[0]
+    assert str(pkg_name) == "demo"
+    assert settings == {"CC": "gcc"}
+    assert source == "env"
+
+
+def test_build_config_settings_with_sources_mixed(config: Config) -> None:
+    config.config_source.add_property(
+        "installer.build-config-settings.alpha",
+        {"CC": "clang"},
+    )
+
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_BETA": json.dumps({"CC": "gcc"}),
+        },
+        clear=True,
+    ):
+        result = config.get_build_config_settings_with_sources()
+
+    assert len(result) == 2
+
+    assert str(result[0][0]) == "alpha"
+    assert result[0][1] == {"CC": "clang"}
+    assert result[0][2] == "file"
+
+    assert str(result[1][0]) == "beta"
+    assert result[1][1] == {"CC": "gcc"}
+    assert result[1][2] == "env"
+
+
+def test_build_config_settings_with_sources_env_overrides_file(config: Config) -> None:
+    config.config_source.add_property(
+        "installer.build-config-settings.demo",
+        {"CC": "clang", "CFLAGS": "-O0"},
+    )
+
+    with isolated_environment(
+        {
+            "POETRY_INSTALLER_BUILD_CONFIG_SETTINGS_DEMO": json.dumps({"CC": "gcc"}),
+        },
+        clear=True,
+    ):
+        result = config.get_build_config_settings_with_sources()
+
+    assert len(result) == 1
+    pkg_name, settings, source = result[0]
+    assert str(pkg_name) == "demo"
+    # env replaces entire package dict
+    assert settings == {"CC": "gcc"}
+    assert source == "env"
+
+
+def test_build_config_settings_with_sources_sorted(config: Config) -> None:
+    config.config_source.add_property(
+        "installer.build-config-settings.zebra",
+        {"CC": "gcc"},
+    )
+    config.config_source.add_property(
+        "installer.build-config-settings.alpha",
+        {"CC": "clang"},
+    )
+    config.config_source.add_property(
+        "installer.build-config-settings.middle",
+        {"CC": "msvc"},
+    )
+
+    result = config.get_build_config_settings_with_sources()
+
+    assert len(result) == 3
+    assert [str(r[0]) for r in result] == ["alpha", "middle", "zebra"]
