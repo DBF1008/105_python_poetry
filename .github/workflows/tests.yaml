@@ -80,9 +80,10 @@ jobs:
 
       - run: pipx run twine check --strict dist/*
 
-      - run: pipx install --suffix=@build dist/*.whl
-
       - uses: ./.github/actions/bootstrap-poetry
+
+      # Install the built wheel into the isolated pipx environment for version verification.
+      - run: pipx install --suffix=@build dist/*.whl
 
       # Smoke test: confirm the version of the installed wheel matches the project.
       - run: poetry@build --version | grep $(poetry version --short)

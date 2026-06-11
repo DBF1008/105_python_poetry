@@ -50,3 +50,21 @@ runs:
 
     - run: poetry show
       shell: bash
+
+    - name: Diagnostics (poetry-install failure)
+      if: failure()
+      run: |
+        echo "::group::Poetry environment info"
+        poetry --version
+        poetry env info
+        echo "::endgroup::"
+        echo "::group::Poetry cache status"
+        echo "Cache dir: ${POETRY_CACHE_DIR:-$(poetry config cache-dir)}"
+        ls -lR "${POETRY_CACHE_DIR:-$(poetry config cache-dir)}" 2>/dev/null || echo "(cache directory empty or inaccessible)"
+        du -sh "${POETRY_CACHE_DIR:-$(poetry config cache-dir)}" 2>/dev/null || true
+        echo "::endgroup::"
+        echo "::group::Lock file integrity"
+        poetry check --lock 2>&1 || true
+        grep -cE '^(<{7}|>{7}|={7})' poetry.lock 2>/dev/null && echo "WARNING: merge conflict markers found in poetry.lock" || echo "No merge conflict markers detected"
+        echo "::endgroup::"
+      shell: bash

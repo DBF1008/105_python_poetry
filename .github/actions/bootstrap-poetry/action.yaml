@@ -11,6 +11,9 @@ inputs:
   poetry-spec:
     description: pip-compatible installation specification to use for Poetry
     default: 'poetry'
+  isolate-pipx:
+    description: Install Poetry into a workspace-local pipx directory to avoid cross-job state leakage
+    default: 'true'
 
 outputs:
   python-path:
@@ -32,19 +35,33 @@ runs:
         allow-prereleases: true
         update-environment: false
 
-    - run: pipx install ${PYTHON_PATH:+--python "$PYTHON_PATH"} "${POETRY_SPEC}"
+    - name: Install Poetry
+      id: install-poetry
+      run: |
+        trap 'echo "::group::Diagnostics (bootstrap failure)"; poetry --version 2>/dev/null || true; poetry config --list 2>/dev/null || true; poetry env info 2>/dev/null || true; pipx list 2>/dev/null || true; echo "::endgroup::"' ERR
+        if [ "${{ inputs.isolate-pipx }}" = "true" ]; then
+          export POETRY_HOME="$(cd "${{ github.workspace }}" && pwd)/.sandbox/poetry"
+          export POETRY_CACHE_DIR="${POETRY_HOME}/cache"
+          export PIPX_HOME="$(cd "${{ github.workspace }}" && pwd)/.sandbox/pipx"
+          export PIPX_BIN_DIR="${PIPX_HOME}/bin"
+          echo "POETRY_HOME=${POETRY_HOME}" >> "$GITHUB_ENV"
+          echo "POETRY_CACHE_DIR=${POETRY_CACHE_DIR}" >> "$GITHUB_ENV"
+          echo "PIPX_HOME=${PIPX_HOME}" >> "$GITHUB_ENV"
+          echo "PIPX_BIN_DIR=${PIPX_BIN_DIR}" >> "$GITHUB_ENV"
+        fi
+        pipx install ${PYTHON_PATH:+--python "$PYTHON_PATH"} "${POETRY_SPEC}"
+        # Enable handling long path names (+260 char) on the Windows platform
+        # https://docs.microsoft.com/en-us/windows/win32/fileio/naming-a-file#maximum-path-length-limitation
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          git config --system core.longpaths true
+        fi
+        # Use Poetry Python for virtual environments
+        # (Otherwise, the system Python will be used per default instead of the Python version we just installed)
+        poetry config virtualenvs.use-poetry-python true
+        if [ "${{ inputs.isolate-pipx }}" = "true" ]; then
+          echo "${PIPX_BIN_DIR}" >> "$GITHUB_PATH"
+        fi
       shell: bash
       env:
         PYTHON_PATH: ${{ inputs.python-version != 'default' && steps.setup-python.outputs.python-path || '' }}
         POETRY_SPEC: ${{ inputs.poetry-spec }}
-
-    # Enable handling long path names (+260 char) on the Windows platform
-    # https://docs.microsoft.com/en-us/windows/win32/fileio/naming-a-file#maximum-path-length-limitation
-    - run: git config --system core.longpaths true
-      if: runner.os == 'Windows'
-      shell: pwsh
-
-    # Use Poetry Python for virtual environments
-    # (Otherwise, the system Python will be used per default instead of the Python version we just installed)
-    - run: poetry config virtualenvs.use-poetry-python true
-      shell: bash
