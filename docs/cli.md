@@ -1145,9 +1145,21 @@ Optionally, you can show information of one or more sources by specifying their 
 poetry source show pypi-test
 ```
 
+To produce stable, machine-readable output suitable for scripts or CI pipelines,
+use the `json` format:
+
+```bash
+poetry source show --format json
+```
+
+#### Options
+
+* `--format`: The format of the output. Accepted values are `text` (the default, human-readable output) and `json` (a stable representation suitable for scripts and CI).
+
 {{% note %}}
-This command will only show sources configured via the `pyproject.toml`
-and does not include the implicit default PyPI.
+In addition to the sources configured via `pyproject.toml`, this command also
+shows the implicitly enabled default PyPI source. Sources are listed in the order
+in which they are searched, i.e. by priority.
 {{% /note %}}
 
 ### source remove

@@ -158,3 +158,17 @@ def add_all_source_types(
         source_explicit,
     ]:
         add.execute(f"{source.name} {source.url} --priority={source.name}")
+
+
+PYPROJECT_WITH_SUPPLEMENTAL_ONLY = f"""{PYPROJECT_WITHOUT_SOURCES}
+
+[[tool.poetry.source]]
+name = "supplemental"
+url = "https://supplemental.com"
+priority = "supplemental"
+"""
+
+
+@pytest.fixture
+def poetry_with_supplemental_only(project_factory: ProjectFactory) -> Poetry:
+    return project_factory(pyproject_content=PYPROJECT_WITH_SUPPLEMENTAL_ONLY)
